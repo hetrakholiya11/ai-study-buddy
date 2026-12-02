@@ -4,7 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/authContext';
 import { requestError } from '../services/api';
 import { readPreference, writePreference } from '../services/session';
-import Loader from './loader';
+import Skeleton from './skeleton';
 
 export default function AuthForm({ registering = false }) {
   const { user, login, register, loading } = useAuth();
@@ -18,7 +18,7 @@ export default function AuthForm({ registering = false }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  if (loading) return <div className="center-page"><Loader label="Restoring your session…" /></div>;
+  if (loading) return <Skeleton label="Restoring your session…" variant={registering ? 'register' : 'auth'} layout="wrap auth-page" />;
   if (user) return <Navigate to={destination} replace />;
 
   async function submit(event) {

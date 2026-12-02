@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useId, useState } from 'react';
-import Loader from './loader';
+import Skeleton from './skeleton';
 
 export default function StudyHistory({ title, items, loading, error, reload, selected, href, details, newAction }) {
   const bodyId = useId();
@@ -11,7 +11,7 @@ export default function StudyHistory({ title, items, loading, error, reload, sel
     </div></div>
     <div id={bodyId} hidden={!expanded}>
     {error && <div className="notice"><p role="alert">{error}</p><button className="text-link" type="button" onClick={reload}>Retry</button></div>}
-    {loading && <Loader label="Loading saved items…" />}
+    {loading && <Skeleton label={'Loading ' + title.toLowerCase() + '…'} variant="history" layout="history-list" />}
     {items && !items.length && <p className="field-hint">Saved items will appear here.</p>}
     {items?.length > 0 && <ul className="history-list">{items.map((item) => (
       <li key={item._id}><Link to={href(item)} aria-current={selected === item._id ? 'true' : undefined}>

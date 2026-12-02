@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { aiService } from '../services/aiService';
 import useStudyData, { studyError } from '../services/useStudyData';
-import Loader from '../components/loader';
+import Skeleton from '../components/skeleton';
 
 const roadmapsPath = '/dashboard/roadmaps';
 
@@ -100,6 +100,8 @@ function RoadmapPlan({ initial }) {
               <button className="btn btn-primary" type="button" disabled={Boolean(operation)} onClick={() => study(module, 'quiz')}>{operation === 'quiz' + module.id ? 'Generating quiz…' : 'Practice this module'}</button>
               <button className="btn btn-secondary" type="button" disabled={Boolean(operation)} onClick={() => study(module, 'chat')}>{operation === 'chat' + module.id ? 'Opening chat…' : 'Ask about this module'}</button>
             </div>
+            {operation === 'quiz' + module.id && <Skeleton label="Generating a module quiz…" variant="quiz" />}
+            {operation === 'chat' + module.id && <Skeleton label="Opening a module chat…" variant="chat" />}
           </div>
         </details>
       ))}
@@ -110,7 +112,7 @@ function RoadmapPlan({ initial }) {
 export default function RoadmapDetail() {
   const { id } = useParams();
   const loaded = useStudyData(aiService.getRoadmap, id, 'Could not load this roadmap.');
-  if (loaded.loading) return <Loader label="Loading roadmap…" />;
+  if (loaded.loading) return <section className="panel reading-panel"><Skeleton label="Loading roadmap…" variant="roadmap" /></section>;
   if (loaded.error) return <section className="panel reading-panel form-stack"><h1>Roadmap unavailable</h1><p role="alert">{loaded.error}</p>
     <div className="actions"><button className="btn btn-secondary" type="button" onClick={loaded.reload}>Retry</button><Link className="text-link" to={roadmapsPath}>All roadmaps</Link></div>
   </section>;

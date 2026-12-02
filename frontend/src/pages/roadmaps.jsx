@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { aiService, noteTextBytes } from '../services/aiService';
 import useStudyData, { studyError } from '../services/useStudyData';
-import Loader from '../components/loader';
+import Skeleton from '../components/skeleton';
 import MaterialFiles from '../components/materialFiles';
 import StudyHistory from '../components/studyHistory';
 
@@ -63,9 +63,9 @@ export default function Roadmaps() {
         </div>
         <p className="field-hint">Google Gemini processes your syllabus. Remove personal information before sharing it.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
-        {busy && <Loader label="Organizing your study plan…" />}
-        <button className="btn btn-primary" type="submit" disabled={busy || !ready}>Generate roadmap</button>
+        <button className="btn btn-primary" type="submit" disabled={busy || !ready}>{busy ? 'Organizing your plan…' : 'Generate roadmap'}</button>
         <Link className="text-link" to="/dashboard">Back to workspace</Link>
+        {busy && <Skeleton label="Organizing your study plan…" variant="roadmap" />}
       </form>
     </div>
   </>;

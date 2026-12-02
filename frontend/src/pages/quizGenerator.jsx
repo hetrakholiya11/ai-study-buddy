@@ -4,7 +4,7 @@ import { useAuth } from '../context/authContext';
 import { aiService, noteTextBytes } from '../services/aiService';
 import { readPreference, writePreference } from '../services/session';
 import useStudyData, { studyError } from '../services/useStudyData';
-import Loader from '../components/loader';
+import Skeleton from '../components/skeleton';
 import QuizCard from '../components/quizCard';
 import MaterialFiles from '../components/materialFiles';
 import StudyHistory from '../components/studyHistory';
@@ -62,12 +62,11 @@ function QuizForm({ initialSummary, initialSubject, onCreated }) {
     {source === 'text' && <label>Notes<textarea value={text} rows={7} maxLength={noteTextBytes} readOnly={busy} required onChange={(event) => setText(event.target.value)} /></label>}
     {source === 'files' && <MaterialFiles files={files} onChange={setFiles} disabled={busy} />}
     {source === 'summary' && <div className="form-group">
-      <label htmlFor="quiz-summary">Saved summary</label>
-      <select id="quiz-summary" value={summaryId} onChange={(event) => setSummaryId(event.target.value)} disabled={busy || summaries.loading}>
+      {summaries.loading ? <strong>Saved summary</strong> : <label htmlFor="quiz-summary">Saved summary</label>}
+      {summaries.loading ? <Skeleton label="Loading summaries…" variant="field" /> : <select id="quiz-summary" value={summaryId} onChange={(event) => setSummaryId(event.target.value)} disabled={busy}>
         <option value="">Choose a summary</option>
         {summaries.data?.map((summary) => <option value={summary._id} key={summary._id}>{summary.title}</option>)}
-      </select>
-      {summaries.loading && <Loader label="Loading summaries…" />}
+      </select>}
       {summaries.error && <div><p className="form-error" role="alert">{summaries.error}</p><button type="button" className="text-link" onClick={summaries.reload}>Retry</button></div>}
       {summaries.data?.length === 0 && <Link className="text-link" to="/dashboard/summarizer">Create a summary</Link>}
     </div>}
@@ -76,8 +75,8 @@ function QuizForm({ initialSummary, initialSubject, onCreated }) {
       <div className="form-group"><label htmlFor="quiz-difficulty">Difficulty</label><select id="quiz-difficulty" value={difficulty} disabled={busy} onChange={(event) => setDifficulty(event.target.value)}>{['Easy', 'Medium', 'Hard'].map((value) => <option key={value}>{value}</option>)}</select></div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {busy && <Loader label="Writing practice questions…" />}
-    <button className="btn btn-primary" type="submit" disabled={busy || !hasMaterial}>Generate quiz</button>
+    <button className="btn btn-primary" type="submit" disabled={busy || !hasMaterial}>{busy ? 'Writing questions…' : 'Generate quiz'}</button>
+    {busy && <Skeleton label="Writing practice questions…" variant="quiz" />}
   </form>;
 }
 
@@ -172,7 +171,7 @@ function QuizAttempt({ quiz, onSubmit, onDelete }) {
 
 function SavedQuiz({ id, onSubmit, onDelete }) {
   const result = useStudyData(aiService.getQuiz, id, 'Could not load this quiz.');
-  if (result.loading) return <section className="panel"><Loader label="Loading quiz…" /></section>;
+  if (result.loading) return <section className="panel"><Skeleton label="Loading quiz…" variant="quiz" /></section>;
   if (result.error) return <section className="panel form-stack"><p role="alert">{result.error}</p><button className="btn btn-secondary" type="button" onClick={result.reload}>Retry</button></section>;
   return <QuizAttempt quiz={result.data} onSubmit={onSubmit} onDelete={onDelete} />;
 }

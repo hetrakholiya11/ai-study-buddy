@@ -4,7 +4,7 @@ import { useAuth } from '../context/authContext';
 import { aiService, noteTextBytes } from '../services/aiService';
 import useStudyData, { studyError } from '../services/useStudyData';
 import StudyText from '../components/studyText';
-import Loader from '../components/loader';
+import Skeleton from '../components/skeleton';
 import MaterialFiles from '../components/materialFiles';
 import StudyHistory from '../components/studyHistory';
 import PracticeScenarios from '../components/practiceScenarios';
@@ -55,8 +55,8 @@ function NotesForm({ onCreated }) {
       : <MaterialFiles files={files} onChange={setFiles} disabled={busy} />}
     <p className="field-hint">Google Gemini processes your notes. Remove names, grades, and other personal information before sharing.</p>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {busy && <Loader label="Summarizing your notes…" />}
-    <button className="btn btn-primary" type="submit" disabled={busy || (source === 'files' ? !files.length : !text.trim())}>Summarize notes</button>
+    <button className="btn btn-primary" type="submit" disabled={busy || (source === 'files' ? !files.length : !text.trim())}>{busy ? 'Summarizing…' : 'Summarize notes'}</button>
+    {busy && <Skeleton label="Summarizing your notes…" />}
   </form>;
 }
 
@@ -129,7 +129,7 @@ function SavedSummary({ id, onChanged, onRemoved }) {
     }
   }
 
-  if (stored.loading) return <section className="panel"><Loader label="Loading summary…" /></section>;
+  if (stored.loading) return <section className="panel summary-panel"><Skeleton label="Loading summary…" /></section>;
   if (stored.error) return <section className="panel form-stack"><p role="alert">{stored.error}</p><button className="btn btn-secondary" onClick={stored.reload} type="button">Retry</button></section>;
   if (!summary) return null;
 
@@ -149,7 +149,9 @@ function SavedSummary({ id, onChanged, onRemoved }) {
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     {view === 'summary' ? <StudyText content={summary.summaryText} /> : <div className="form-stack">
-      <PracticeScenarios scenarios={summary.scenarios} />
+      {operation === 'scenarios'
+        ? <Skeleton label="Generating exam scenarios…" variant="scenarios" />
+        : <PracticeScenarios scenarios={summary.scenarios} />}
       <button className="btn btn-primary" type="button" disabled={Boolean(operation)} onClick={generateScenarios}>
         {operation === 'scenarios' ? 'Generating scenarios…' : summary.scenarios?.length ? 'Generate new scenarios' : 'Generate scenarios'}
       </button>

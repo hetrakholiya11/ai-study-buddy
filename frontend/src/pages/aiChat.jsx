@@ -7,7 +7,7 @@ import { chatStoragePrefix, chatTitle, chatTranscript, createChatId, deleteBrows
 import { readPreference, writePreference } from '../services/session';
 import { downloadText } from '../services/downloadText';
 import ChatMessage from '../components/chatMessage';
-import Loader from '../components/loader';
+import Skeleton from '../components/skeleton';
 import StudyHistory from '../components/studyHistory';
 
 const chatLink = (id) => id ? '/dashboard/chat?chatId=' + encodeURIComponent(id) : '/dashboard/chat';
@@ -196,7 +196,7 @@ function Conversation({ selectedId, accountId, onOpen, onChanged }) {
     }
   }
 
-  if (stored.loading) return <section className="panel"><Loader label="Loading conversation…" /></section>;
+  if (stored.loading) return <section className="panel chat-panel"><Skeleton label="Loading conversation…" variant="chat" /></section>;
   if (stored.error) return <section className="panel form-stack"><p role="alert">{stored.error}</p><button className="btn btn-secondary" type="button" onClick={stored.reload}>Retry</button></section>;
   return <section className="panel chat-panel">
     <div className="panel-header">
@@ -214,9 +214,10 @@ function Conversation({ selectedId, accountId, onOpen, onChanged }) {
     <div className="chat-log" role="log" aria-label="Chat messages" tabIndex={0}>
       {!chat?.messages.length && !operation && <p className="empty-state">{chat?.notesName ? 'Ask a question about the study material linked to this conversation.' : 'Try a question such as “Can you explain why the seasons change?”'}</p>}
       {chat?.messages.map((message, index) => <ChatMessage key={message._id ?? index} message={message} />)}
-      {operation === 'sending' && <><ChatMessage message={{ role: 'user', content: draft.question }} /><Loader label="Waiting for a reply…" /></>}
+      {operation === 'sending' && <><ChatMessage message={{ role: 'user', content: draft.question }} /><Skeleton variant="reply" /></>}
       <div ref={bottom} />
     </div>
+    <span className="sr-only" role="status">{operation === 'sending' ? 'Waiting for a reply…' : ''}</span>
     <form className="form-stack chat-compose" onSubmit={send}>
       <div className="form-group">
         <label htmlFor="chat-question">Your question</label>
