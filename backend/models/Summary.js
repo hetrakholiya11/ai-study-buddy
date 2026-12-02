@@ -28,12 +28,14 @@ const summarySchema = new mongoose.Schema(
       type: Array,
       default: [],
     },
+    shared: { type: Boolean, default: false },
   },
   {
     timestamps: true,
   }
 );
 
+summarySchema.index({ userId: 1, createdAt: -1 });
 const Summary = mongoose.model('Summary', summarySchema);
 
 export default Summary;

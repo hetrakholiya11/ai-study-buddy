@@ -1,27 +1,15 @@
-import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/authContext';
 import Loader from './loader';
 
-/**
- * Route protection wrapper that redirects to login if user is not authenticated.
- */
-const ProtectedRoute = ({ children }) => {
-  const { token, loading } = useAuth();
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-dark-950 flex items-center justify-center transition-colors duration-300">
-        <Loader size="lg" />
-      </div>
-    );
-  }
-
-  if (!token) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return children ? children : <Outlet />;
-};
-
-export default ProtectedRoute;
+export default function ProtectedRoute({ children }) {
+  const { user, loading, restoreError, retryRestore, discardSession } = useAuth();
+  const { pathname, search } = useLocation();
+  if (loading) return <main className="center-page"><Loader label="Restoring your session…" /></main>;
+  if (restoreError) return <main className="center-page"><div className="panel form-stack">
+    <h1>Session unavailable</h1><p className="form-error" role="alert">{restoreError}</p>
+    <div className="actions"><button type="button" className="btn btn-primary" onClick={retryRestore}>Try again</button><button type="button" className="btn btn-secondary" onClick={discardSession}>Sign in again</button></div>
+  </div></main>;
+  if (!user) return <Navigate to="/login" state={{ from: pathname + search }} replace />;
+  return children;
+}

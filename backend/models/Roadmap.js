@@ -20,39 +20,39 @@ const roadmapSchema = new mongoose.Schema(
     },
     modules: [
       {
-        id: { 
-          type: Number, 
-          required: true 
+        id: {
+          type: Number,
+          required: true
         },
-        title: { 
-          type: String, 
-          required: true 
+        title: {
+          type: String,
+          required: true
         },
-        description: { 
-          type: String, 
-          required: true 
+        description: {
+          type: String,
+          required: true
         },
-        duration: { 
-          type: String, 
-          required: true 
+        duration: {
+          type: String,
+          required: true
         },
-        completed: { 
-          type: Boolean, 
-          default: false 
+        completed: {
+          type: Boolean,
+          default: false
         },
         tasks: [
           {
-            id: { 
-              type: Number, 
-              required: true 
+            id: {
+              type: Number,
+              required: true
             },
-            name: { 
-              type: String, 
-              required: true 
+            name: {
+              type: String,
+              required: true
             },
-            completed: { 
-              type: Boolean, 
-              default: false 
+            completed: {
+              type: Boolean,
+              default: false
             },
           }
         ]
@@ -68,6 +68,7 @@ const roadmapSchema = new mongoose.Schema(
   }
 );
 
+roadmapSchema.index({ userId: 1, updatedAt: -1 });
 const Roadmap = mongoose.model('Roadmap', roadmapSchema);
 
 export default Roadmap;

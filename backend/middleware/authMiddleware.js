@@ -1,38 +1,21 @@
-import jwt from 'jsonwebtoken';
+import Session from '../models/Session.js';
 import User from '../models/User.js';
+import { isToken, tokenHash } from '../services/sessionService.js';
 
-/**
- * Middleware validating active JWT tokens and injecting users context into request scope.
- */
-export const protect = async (req, res, next) => {
-  let token;
+export async function protect(req, res, next) {
+  const token = req.headers.authorization?.match(/^Bearer ([a-z0-9_-]+)$/i)?.[1];
+  const reject = () => res.status(401).json({ success: false, error: 'Sign in to continue.' });
+  if (!isToken(token)) return reject();
 
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith('Bearer')
-  ) {
-    try {
-      // Extract token from header payload string
-      token = req.headers.authorization.split(' ')[1];
-
-      // Decode JWT token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-      // Find user matching token, exclude password hash from return context
-      req.user = await User.findById(decoded.id).select('-password');
-
-      if (!req.user) {
-        return res.status(401).json({ success: false, error: 'User not found in system' });
-      }
-
-      next();
-    } catch (error) {
-      console.error('JWT Token Verification Error:', error);
-      return res.status(401).json({ success: false, error: 'Not authorized, token validation failed' });
-    }
+  try {
+    const session = await Session.findOne({ tokenHash: tokenHash(token), expiresAt: { $gt: new Date() } });
+    if (!session) return reject();
+    const user = await User.findById(session.userId).select('+authVersion');
+    if (!user || (user.authVersion ?? 0) !== session.authVersion) return reject();
+    req.sessionId = session.id;
+    req.user = user;
+    next();
+  } catch (error) {
+    next(error);
   }
-
-  if (!token) {
-    return res.status(401).json({ success: false, error: 'Not authorized, token key is missing' });
-  }
-};
+}

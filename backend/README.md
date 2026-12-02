@@ -1,173 +1,53 @@
-# Study Buddy AI Backend API Documentation
+# StudyBuddy API
 
-Express.js server backend for the **AI-Powered Study Buddy** web application. Integrates MongoDB via Mongoose, JWT Authentication, Multer file upload filters, PDF text parsing (`pdf-parse`), and Google Gemini AI via the official SDK.
+See the [project README](../README.md) for local setup, deployment settings, and the capstone walkthrough. The backend runs with Node.js 24, Express, MongoDB, and Gemini.
 
----
+## Authentication
 
-## Getting Started
+Registration and login return a session token. Pass it as `Authorization: Bearer <token>` on account routes. Sessions expire after seven days and are revoked by logout. A successful password reset revokes every existing session for that account.
 
-### Prerequisites
-- Node.js (v18+ or v20+)
-- MongoDB running locally (default: `mongodb://localhost:27017/studybuddy`) or a MongoDB Atlas connection string.
-- A **Google Gemini API Key** (from Google AI Studio).
+| Method and path | Purpose |
+| --- | --- |
+| POST /api/auth/register | Create an account using `name`, `email`, and `password`. |
+| POST /api/auth/login | Open a session using `email` and `password`. |
+| POST /api/auth/logout | Revoke the current session. |
+| POST /api/auth/password-reset | Request a reset email using `email`. |
+| POST /api/auth/password-reset/confirm | Set `password` using the single-use `token`. |
+| GET or PUT /api/auth/profile | Read the profile or update the name and goals. |
+| PUT /api/auth/stats | Update study minutes and streak. |
 
-### Installation & Execution
-1. Open terminal inside the `backend` directory:
-   ```bash
-   cd backend
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Create a `.env` file from the template:
-   ```bash
-   cp .env.example .env
-   ```
-4. Update the values in `.env` (add your `GEMINI_API_KEY`, `MONGO_URI`, and custom `JWT_SECRET`).
-5. Run the server in developer mode with automatic reload:
-   ```bash
-   npm run dev
-   ```
-6. The server will start on `http://localhost:5000`.
+New passwords require at least 12 characters and at most 72 UTF-8 bytes. Reset links expire after 20 minutes. The account request returns the same success response whether a matching email exists or not.
 
----
+## Study tools
 
-## API Reference & Examples
+Account routes require an active session. Send pasted content as JSON, or upload PDF, TXT, DOCX, or PPTX files in multipart form data under `files`. Each file can be up to 10 MB. Summary and quiz generation accept up to 10 files, and roadmap generation accepts one syllabus file.
 
-### 1. Authentication Routes
+| Route | Purpose |
+| --- | --- |
+| POST /api/notes/summarize | Create a saved summary with a linked chat. |
+| GET /api/notes/history | List the account’s summaries. |
+| GET or DELETE /api/notes/history/:id | Read or delete one summary. |
+| POST /api/notes/history/:id/scenarios | Generate exam-style practice questions. |
+| PUT /api/notes/history/:id/share | Set `shared` to enable or revoke the public link. |
+| GET /api/notes/history/:id/pdf | Download a private summary. |
+| GET /api/notes/public/:id or /:id/pdf | Read or download an actively shared summary without signing in. |
+| GET or POST /api/chats | List or create account conversations. |
+| GET or DELETE /api/chats/:id | Read or delete a conversation. |
+| POST /api/chats/:id/message | Send a question and save the exchange. |
+| PUT /api/chats/:id/title | Rename a conversation. |
+| POST /api/quiz/generate | Create a quiz from a topic, pasted text, files, or a saved summary. |
+| GET /api/quiz/history | List saved quizzes and their completion state. |
+| GET or DELETE /api/quiz/:id | Read or delete a quiz. |
+| PUT /api/quiz/:id/submit | Submit `selectedAnswers` and receive a server-calculated score. |
+| GET /api/quiz/review | List missed questions by quiz. Optional `quizId` filters the list. Pass the returned `nextCursor` as `cursor` to continue. |
+| PUT /api/quiz/:id/review/:index | Check a zero-based question index using `answer` and clear it from the queue when correct. |
+| POST /api/roadmaps/generate | Create a study roadmap from a syllabus. |
+| GET /api/roadmaps/history | List saved roadmaps and progress. |
+| GET or DELETE /api/roadmaps/:id | Read or delete one roadmap. |
+| PUT /api/roadmaps/:id/task | Set a task’s `completed` state using `moduleId` and `taskId`. |
 
-#### Register User
-- **Route**: `POST /api/auth/register`
-- **Access**: Public
-- **Request Headers**: `Content-Type: application/json`
-- **Request JSON Body**:
-  ```json
-  {
-    "name": "Alex Mercer",
-    "email": "alex@university.edu",
-    "password": "securepassword123"
-  }
-  ```
-- **Response JSON (201 Created)**:
-  ```json
-  {
-    "success": true,
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "user": {
-      "id": "647f259f9c0e4823a0728fe4",
-      "name": "Alex Mercer",
-      "email": "alex@university.edu",
-      "studyGoals": "Prepare for upcoming syllabus items",
-      "joinedDate": "6/20/2026"
-    }
-  }
-  ```
+## Feedback
 
-#### Login User
-- **Route**: `POST /api/auth/login`
-- **Access**: Public
-- **Request Headers**: `Content-Type: application/json`
-- **Request JSON Body**:
-  ```json
-  {
-    "email": "alex@university.edu",
-    "password": "securepassword123"
-  }
-  ```
-- **Response JSON (200 OK)**:
-  ```json
-  {
-    "success": true,
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "user": {
-      "id": "647f259f9c0e4823a0728fe4",
-      "name": "Alex Mercer",
-      "email": "alex@university.edu",
-      "studyGoals": "Prepare for upcoming syllabus items",
-      "joinedDate": "6/20/2026"
-    }
-  }
-  ```
+`POST /api/feedback` accepts a `message` of up to 2,000 characters without a session and returns HTTP 201 after saving it. View submissions in the MongoDB `feedback` collection.
 
----
-
-### 2. AI & Study Assistant Routes
-*All routes below require the HTTP Header: `Authorization: Bearer <your_jwt_token>`*
-
-#### Interactive AI Chat
-- **Route**: `POST /api/ai/chat`
-- **Access**: Private
-- **Request JSON Body**:
-  ```json
-  {
-    "message": "Explain machine learning in one sentence",
-    "history": [
-      { "role": "user", "content": "Hi Study Buddy!" },
-      { "role": "assistant", "content": "Hello! What shall we study today?" }
-    ]
-  }
-  ```
-- **Response JSON (200 OK)**:
-  ```json
-  {
-    "success": true,
-    "message": {
-      "role": "assistant",
-      "content": "Machine Learning is a subset of artificial intelligence where algorithms learn patterns from data to make predictions without being explicitly programmed.",
-      "timestamp": "2026-06-20T08:32:00.000Z"
-    }
-  }
-  ```
-
-#### Notes Summarizer
-- **Route**: `POST /api/notes/summarize`
-- **Access**: Private
-- **Request Headers**: `Content-Type: multipart/form-data`
-- **Request Body (FormData)**:
-  - `file`: (PDF binary file upload, maximum 10MB)
-- **Response JSON (200 OK)**:
-  ```json
-  {
-    "success": true,
-    "summary": "### Summary of the Material\nThis lecture covers the fundamentals of object-oriented programming.\n\n#### Core Objectives\n- Understand classes and objects.\n- Differentiate between inheritance and polymorphism.\n\n#### Key Takeaways\n- **Encapsulation**: Bundling data and methods into a single unit.\n- **Polymorphism**: The ability of a message to be displayed in more than one form."
-  }
-  ```
-
-#### Quiz Generator
-- **Route**: `POST /api/quiz/generate`
-- **Access**: Private
-- **Request JSON Body**:
-  ```json
-  {
-    "text": "Photosynthesis is the process used by plants and other organisms to convert light energy into chemical energy that, through cellular respiration, can later be released to fuel the organism's activities."
-  }
-  ```
-  *OR parameter configuration from frontend:*
-  ```json
-  {
-    "subject": "Biology - Photosynthesis",
-    "numQuestions": 3,
-    "difficulty": "Medium"
-  }
-  ```
-- **Response JSON (200 OK)**:
-  ```json
-  {
-    "success": true,
-    "questions": [
-      {
-        "id": 1,
-        "question": "What energy conversion occurs during photosynthesis?",
-        "options": [
-          "Chemical energy to electrical energy",
-          "Light energy to chemical energy",
-          "Heat energy to mechanical energy",
-          "Sound energy to electrical energy"
-        ],
-        "correctAnswer": 1,
-        "explanation": "Photosynthesis converts light energy from the sun into chemical energy stored in molecular bonds."
-      }
-    ]
-  }
-  ```
+Limited requests receive HTTP 429 and a `Retry-After` header. Default per-process limits cover failed sign-ins, registration, reset requests, and document uploads. AI generation is limited per account and IP address. Browser origins are configured through `FRONTEND_ORIGINS` and `APP_BASE_URL`.

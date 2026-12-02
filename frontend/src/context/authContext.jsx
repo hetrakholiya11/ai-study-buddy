@@ -1,189 +1,137 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { authEvents, getApiToken, requestError, setApiToken } from '../services/api';
 import { authService } from '../services/authService';
-import { useToast } from './toastContext';
+import { readSessionToken, saveSessionToken, writePreference } from '../services/session';
 
 const AuthContext = createContext(null);
 
-export const AuthProvider = ({ children }) => {
+function requireUser(data) {
+  if (!data?.success || typeof data.user?.id !== 'string' || typeof data.user?.name !== 'string') {
+    throw new Error('Study Buddy returned an invalid profile.');
+  }
+  return data.user;
+}
+
+export function AuthProvider({ children }) {
+  const [savedToken, setSavedToken] = useState(readSessionToken);
+  const [loading, setLoading] = useState(Boolean(savedToken));
+  const [restoreError, setRestoreError] = useState('');
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('token') || null);
-  const [loading, setLoading] = useState(true);
-  const { showToast } = useToast();
+  const current = useRef(null);
+  const generation = useRef(0);
+  const queue = useRef(Promise.resolve());
+
+  const discardSession = useCallback(() => {
+    generation.current += 1;
+    current.current = null;
+    queue.current = Promise.resolve();
+    setApiToken('');
+    saveSessionToken('');
+    setSavedToken('');
+    setUser(null);
+    setLoading(false);
+    setRestoreError('');
+  }, []);
 
   useEffect(() => {
-    // Restore user details if token is cached
-    const storedUser = localStorage.getItem('user');
-    if (token && storedUser) {
+    writePreference('token', null);
+    writePreference('user', null);
+    authEvents.addEventListener('expired', discardSession);
+    return () => authEvents.removeEventListener('expired', discardSession);
+  }, [discardSession]);
+
+  const logout = useCallback(async () => {
+    const token = getApiToken();
+    const initialGeneration = generation.current;
+    if (token) {
       try {
-        setUser(JSON.parse(storedUser));
-      } catch (e) {
-        localStorage.removeItem('user');
-        localStorage.removeItem('token');
-        setToken(null);
+        await authService.logout(token);
+      } catch (error) {
+        if (error.response?.status !== 401) throw error;
       }
     }
+    if (generation.current === initialGeneration) discardSession();
+  }, [discardSession]);
+
+  useEffect(() => {
+    if (!savedToken) return undefined;
+    const controller = new AbortController();
+    const initialGeneration = generation.current;
+    setApiToken(savedToken);
+    authService.getProfile(controller.signal).then((data) => {
+      if (controller.signal.aborted || generation.current !== initialGeneration) return;
+      current.current = requireUser(data);
+      setUser(current.current);
+      setLoading(false);
+    }).catch((error) => {
+      if (controller.signal.aborted || generation.current !== initialGeneration) return;
+      setApiToken('');
+      setRestoreError(requestError(error, 'Could not restore your session.'));
+      setLoading(false);
+    });
+    return () => controller.abort();
+  }, [savedToken, restoreAttempt]);
+
+  async function authenticate(method, details) {
+    const initialGeneration = generation.current;
+    const data = await authService[method](details);
+    if (initialGeneration !== generation.current) return;
+    const profile = requireUser(data);
+    if (typeof data.token !== 'string' || !data.token) throw new Error('Missing session token.');
+    generation.current += 1;
+    setSavedToken('');
+    queue.current = Promise.resolve();
+    current.current = profile;
+    setApiToken(data.token);
+    saveSessionToken(data.token);
+    setUser(profile);
     setLoading(false);
-  }, [token]);
+    setRestoreError('');
+  }
 
-  /**
-   * Logs in a user.
-   * If backend is down, falls back to demo login.
-   */
-  const login = async (email, password) => {
-    setLoading(true);
-    try {
-      const data = await authService.login({ email, password });
-      
-      const userObj = data.user;
-      const userToken = data.token;
-      
-      localStorage.setItem('token', userToken);
-      localStorage.setItem('user', JSON.stringify(userObj));
-      setToken(userToken);
-      setUser(userObj);
-      showToast(`Welcome back, ${userObj.name}!`, 'success');
-      return { success: true };
-    } catch (error) {
-      if (error.response) {
-        const errorMsg = error.response.data?.error || 'Login failed';
-        showToast(errorMsg, 'error');
-        throw new Error(errorMsg);
-      }
+  const runProfileRequest = useCallback((request) => {
+    const sessionGeneration = generation.current;
+    const pending = queue.current.then(async () => {
+      if (!current.current || sessionGeneration !== generation.current) return false;
+      const data = await request(current.current);
+      if (sessionGeneration !== generation.current) return false;
+      current.current = requireUser(data);
+      setUser(current.current);
+      return true;
+    });
+    queue.current = pending.catch(() => {});
+    return pending;
+  }, []);
 
-      console.warn("Backend login failed (network offline), falling back to Demo Mode.", error);
-      
-      // Offline fallback: Simulate authenticating user for demo purposes
-      const fakeToken = "demo-jwt-token-string";
-      const fakeUser = {
-        id: "demo-user-123",
-        name: email.split('@')[0].toUpperCase(),
-        email: email,
-        avatar: "",
-        studyGoals: "Learn React & AI integrations",
-        joinedDate: new Date().toLocaleDateString()
-      };
-
-      localStorage.setItem('token', fakeToken);
-      localStorage.setItem('user', JSON.stringify(fakeUser));
-      setToken(fakeToken);
-      setUser(fakeUser);
-      showToast(`Logged in as Demo User: ${fakeUser.name}`, 'success');
-      return { success: true };
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  /**
-   * Registers a new user.
-   * If backend is down, falls back to demo register.
-   */
-  const register = async (name, email, password) => {
-    setLoading(true);
-    try {
-      const data = await authService.register({ name, email, password });
-      
-      const userObj = data.user;
-      const userToken = data.token;
-
-      localStorage.setItem('token', userToken);
-      localStorage.setItem('user', JSON.stringify(userObj));
-      setToken(userToken);
-      setUser(userObj);
-      showToast(`Account created successfully! Welcome, ${userObj.name}`, 'success');
-      return { success: true };
-    } catch (error) {
-      if (error.response) {
-        const errorMsg = error.response.data?.error || 'Registration failed';
-        showToast(errorMsg, 'error');
-        throw new Error(errorMsg);
-      }
-
-      console.warn("Backend registration failed (network offline), falling back to Demo Mode.", error);
-      
-      const fakeToken = "demo-jwt-token-string";
-      const fakeUser = {
-        id: "demo-user-123",
-        name: name,
-        email: email,
-        avatar: "",
-        studyGoals: "Learn React & AI integrations",
-        joinedDate: new Date().toLocaleDateString()
-      };
-
-      localStorage.setItem('token', fakeToken);
-      localStorage.setItem('user', JSON.stringify(fakeUser));
-      setToken(fakeToken);
-      setUser(fakeUser);
-      showToast(`Demo account created for ${name}`, 'success');
-      return { success: true };
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  /**
-   * Logs out the current user.
-   */
-  const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    setToken(null);
-    setUser(null);
-    showToast('Logged out successfully', 'info');
-  };
-
-  /**
-   * Updates current user profile details in DB and local state.
-   */
-  const updateProfile = async (updatedDetails) => {
-    try {
-      const data = await authService.updateProfile(updatedDetails);
-      if (data && data.user) {
-        localStorage.setItem('user', JSON.stringify(data.user));
-        setUser(data.user);
-        showToast('Profile updated successfully', 'success');
-        return { success: true };
-      }
-    } catch (error) {
-      console.warn("Backend update failed, updating locally.", error);
-      const updatedUser = { ...user, ...updatedDetails };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-      setUser(updatedUser);
-      showToast('Profile updated locally', 'success');
-    }
-  };
-
-  /**
-   * Updates current user study stats in DB and local state.
-   */
-  const updateStats = async (statsToUpdate) => {
-    try {
-      const data = await authService.updateStats(statsToUpdate);
-      if (data && data.user) {
-        localStorage.setItem('user', JSON.stringify(data.user));
-        setUser(data.user);
-        return { success: true };
-      }
-    } catch (error) {
-      console.warn("Backend stats update failed, updating locally.", error);
-      const updatedUser = { ...user, ...statsToUpdate };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-      setUser(updatedUser);
-    }
-  };
+  const updateProfile = useCallback((details) => runProfileRequest(
+    () => authService.updateProfile(details),
+  ), [runProfileRequest]);
+  const updateStats = useCallback((update) => runProfileRequest(
+    (profile) => authService.updateStats(update(profile)),
+  ), [runProfileRequest]);
+  const refreshProfile = useCallback(() => runProfileRequest(
+    () => authService.getProfile(),
+  ), [runProfileRequest]);
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, updateProfile, updateStats }}>
+    <AuthContext.Provider value={{
+      user, loading, logout, discardSession, updateProfile, updateStats, refreshProfile, restoreError,
+      retryRestore: () => {
+        setRestoreError('');
+        setLoading(true);
+        setRestoreAttempt((attempt) => attempt + 1);
+      },
+      login: (email, password) => authenticate('login', { email, password }),
+      register: (name, email, password) => authenticate('register', { name, email, password }),
+    }}>
       {children}
     </AuthContext.Provider>
   );
-};
+}
 
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
-};
+// The hook and its provider share a private context.
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth() {
+  return useContext(AuthContext);
+}

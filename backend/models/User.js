@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { emailCollation } from '../utils/accountIdentity.js';
 
 /**
  * MongoDB Mongoose Schema mapping Study Buddy user accounts.
@@ -14,16 +15,17 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Please provide an email address'],
       unique: true,
-      match: [
-        /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/,
-        'Please provide a valid email address',
-      ],
     },
     password: {
       type: String,
       required: [true, 'Please provide a password'],
       minlength: [6, 'Password must be at least 6 characters'],
+      select: false,
     },
+    authVersion: { type: Number, default: 0, select: false },
+    resetTokenHash: { type: String, select: false },
+    resetExpiresAt: { type: Date, select: false },
+    resetIssuedAt: { type: Date, select: false },
     studyGoals: {
       type: String,
       default: 'Learn React & AI integrations',
@@ -55,19 +57,12 @@ const userSchema = new mongoose.Schema(
 );
 
 // Pre-save middleware to hash passwords automatically
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) {
-    return next();
-  }
-  const salt = await bcrypt.genSalt(10);
-  this.password = await bcrypt.hash(this.password, salt);
-  next();
+userSchema.pre('save', async function () {
+  if (this.isModified('password')) this.password = await bcrypt.hash(this.password, 10);
 });
 
-// Instance method to check password match
-userSchema.methods.matchPassword = async function (enteredPassword) {
-  return await bcrypt.compare(enteredPassword, this.password);
-};
+userSchema.index({ email: 1 }, { name: 'email_case_insensitive', collation: emailCollation });
+userSchema.index({ resetTokenHash: 1 }, { unique: true, sparse: true });
 
 const User = mongoose.model('User', userSchema);
 

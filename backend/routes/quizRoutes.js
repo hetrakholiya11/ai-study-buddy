@@ -1,21 +1,16 @@
-import express from 'express';
-import { 
-  generateQuizFromNotes, 
-  submitQuizResult, 
-  getUserQuizzes, 
-  getQuizById, 
-  deleteQuiz 
-} from '../controllers/aiController.js';
+import { Router } from 'express';
+import { deleteQuiz, generateQuizFromNotes, getQuizById, getUserQuizzes, submitQuizResult } from '../controllers/aiController.js';
 import { protect } from '../middleware/authMiddleware.js';
 import upload from '../middleware/uploadMiddleware.js';
+import { limitAi, limitUploads } from '../middleware/rateLimits.js';
+import { getReviewQueue, retryQuestion } from '../controllers/reviewController.js';
 
-const router = express.Router();
-
-// Define protected Quiz Generator endpoints
-router.post('/generate', protect, upload.array('files', 10), generateQuizFromNotes);
-router.get('/history', protect, getUserQuizzes);
-router.get('/:id', protect, getQuizById);
-router.put('/:id/submit', protect, submitQuizResult);
-router.delete('/:id', protect, deleteQuiz);
-
+const router = Router();
+router.use(protect);
+router.post('/generate', limitAi, limitUploads, upload.array('files', 10), generateQuizFromNotes);
+router.get('/history', getUserQuizzes);
+router.get('/review', getReviewQueue);
+router.route('/:id').get(getQuizById).delete(deleteQuiz);
+router.put('/:id/submit', submitQuizResult);
+router.put('/:id/review/:index', retryQuestion);
 export default router;

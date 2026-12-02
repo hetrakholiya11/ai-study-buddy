@@ -39,6 +39,9 @@ const quizSchema = new mongoose.Schema(
       required: true,
     },
     questions: [mcqSchema],
+    questionCount: Number,
+    sourceSummaryId: { type: mongoose.Schema.Types.ObjectId, ref: 'Summary' },
+    reviewedQuestions: { type: [Number], default: [] },
     selectedAnswers: {
       type: Map,
       of: Number,
@@ -58,6 +61,8 @@ const quizSchema = new mongoose.Schema(
   }
 );
 
+quizSchema.index({ userId: 1, createdAt: -1 });
+quizSchema.index({ userId: 1, completed: 1, _id: -1 });
 const Quiz = mongoose.model('Quiz', quizSchema);
 
 export default Quiz;

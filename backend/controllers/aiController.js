@@ -1,547 +1,190 @@
-import fs from 'fs';
-import pdf from 'pdf-parse';
-import geminiService from '../services/geminiService.js';
+import gemini from '../services/geminiService.js';
 import User from '../models/User.js';
 import Chat from '../models/Chat.js';
-import Summary from '../models/Summary.js';
 import Quiz from '../models/Quiz.js';
-import { parseOffice } from 'officeparser';
+import Summary from '../models/Summary.js';
+import { readMaterials, materialLimit } from '../utils/studyMaterials.js';
+import { fail, fieldText, ownerFilter, publicFilter, requireItem, studyRoute } from '../utils/studyRequest.js';
 import { generateSummaryPDF } from '../utils/pdfGenerator.js';
 
-/**
- * @desc    Chat with AI Study Buddy
- * @route   POST /api/ai/chat
- * @access  Private
- */
-export const chatWithBuddy = async (req, res) => {
-  const { message, history } = req.body;
+const summaryFields = 'title summaryText chatId shared scenarios createdAt updatedAt';
+const publicSummaryFields = 'title summaryText scenarios createdAt';
+const summaryHistoryFields = 'title chatId shared createdAt updatedAt';
+const quizMeta = 'title difficulty score completed questionCount createdAt updatedAt';
+const quizCounts = new Set([3, 5, 10]);
+const levels = new Set(['Easy', 'Medium', 'Hard']);
 
-  try {
-    if (!message) {
-      return res.status(400).json({ success: false, error: 'Please enter a message' });
-    }
-
-    const reply = await geminiService.chat(message, history || []);
-    
-    res.status(200).json({
-      success: true,
-      message: {
-        role: 'assistant',
-        content: reply,
-        timestamp: new Date().toISOString(),
-      },
-    });
-  } catch (error) {
-    console.error('AI Chat Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+function visibleQuiz(quiz) {
+  const data = quiz.toJSON();
+  if (!data.completed) {
+    data.questions = data.questions.map(({ _id, id, question, options }) => ({ _id, id, question, options }));
   }
-};
+  return data;
+}
 
-/**
- * @desc    Summarize notes from PDF or text copy-paste
- * @route   POST /api/notes/summarize
- * @access  Private
- */
-export const summarizeNotesFile = async (req, res) => {
-  let notesText = '';
-  let filePaths = [];
-
+async function countActivity(req, field) {
   try {
-    // If multiple files were uploaded via Multer
-    if (req.files && req.files.length > 0) {
-      let combinedText = '';
-      let fileNames = [];
-
-      for (const file of req.files) {
-        filePaths.push(file.path);
-        const fileExtension = file.originalname.split('.').pop().toLowerCase();
-        let text = '';
-
-        if (fileExtension === 'pdf') {
-          const fileBuffer = fs.readFileSync(file.path);
-          const pdfData = await pdf(fileBuffer);
-          text = pdfData.text;
-        } else if (fileExtension === 'txt') {
-          text = fs.readFileSync(file.path, 'utf8');
-        } else if (['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'rtf', 'md', 'html', 'csv'].includes(fileExtension)) {
-          const ast = await parseOffice(file.path);
-          const parseResult = await ast.to('text');
-          text = parseResult && typeof parseResult === 'object' ? parseResult.value : parseResult;
-        }
-
-        if (text && text.trim()) {
-          combinedText += `\n--- Content from file: ${file.originalname} ---\n${text}\n`;
-          fileNames.push(file.originalname);
-        }
-      }
-
-      notesText = combinedText;
-
-      if (!notesText.trim()) {
-        return res.status(400).json({ success: false, error: 'Could not extract readable text from any uploaded documents.' });
-      }
-    } else if (req.body.text) {
-      // Fallback to text area body input
-      notesText = req.body.text;
-    }
-
-    if (!notesText.trim()) {
-      return res.status(400).json({ success: false, error: 'Please upload PDF notes files or paste text content' });
-    }
-
-    // Call Gemini API to summarize combined content text
-    const summaryResult = await geminiService.summarize(notesText);
-
-    // Create linked chat session
-    const notesName = req.files && req.files.length > 0 
-      ? req.files.map(f => f.originalname).join(', ') 
-      : 'Notes Material';
-    
-    // Shorten title for chat sidebar if needed
-    const chatTitle = req.files && req.files.length > 0 
-      ? `Chat: ${req.files.length} notes`
-      : 'Chat: Paste Notes';
-
-    const chat = await Chat.create({
-      userId: req.user.id,
-      title: chatTitle,
-      notesContext: notesText,
-      notesName: notesName,
-      messages: [
-        {
-          role: 'assistant',
-          content: `I have loaded your notes: "${notesName}". Ask me anything about them, or ask me to explain a concept or generate examples!`,
-          timestamp: new Date().toISOString()
-        }
-      ]
-    });
-
-    // Create persistent summary entry
-    let summaryTitle = notesName;
-    if (summaryTitle.length > 60) {
-      summaryTitle = summaryTitle.slice(0, 57) + '...';
-    }
-
-    const savedSummary = await Summary.create({
-      userId: req.user.id,
-      title: summaryTitle,
-      content: notesText,
-      summaryText: summaryResult,
-      chatId: chat._id
-    });
-
-    // Increment user's summariesGenerated count in DB if authenticated
-    if (req.user) {
-      await User.findByIdAndUpdate(req.user.id, { $inc: { summariesGenerated: 1 } });
-    }
-
-    res.status(200).json({
-      success: true,
-      summary: savedSummary
-    });
+    await User.updateOne({ _id: req.user.id }, { $inc: { [field]: 1 } });
   } catch (error) {
-    console.error('Notes Summarizer Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  } finally {
-    // Clean up all temporary uploads directory files to preserve disk space
-    if (filePaths && filePaths.length > 0) {
-      filePaths.forEach((filePath) => {
-        if (fs.existsSync(filePath)) {
-          try {
-            fs.unlinkSync(filePath);
-          } catch (err) {
-            console.error('Failed to remove temp uploaded file:', err);
-          }
-        }
-      });
-    }
+    console.error('Could not update study activity', error.name);
   }
-};
+}
 
-/**
- * @desc    Generate MCQ quiz questions from subject, notes text, or configurations
- * @route   POST /api/quiz/generate
- * @access  Private
- */
-export const generateQuizFromNotes = async (req, res) => {
-  const { text, subject, numQuestions, difficulty, summaryId } = req.body;
-  let filePaths = [];
+export const chatWithBuddy = studyRoute(async (req, res) => {
+  const content = fieldText(req.body.message, 2500, 'Question');
+  if (!content) fail(400, 'Enter a question.');
+  const messages = req.body.history ?? [];
+  if (!Array.isArray(messages) || messages.length > 50 || messages.some((message) =>
+    !['user', 'assistant'].includes(message?.role) || typeof message.content !== 'string')) fail(400, 'Invalid chat history.');
+  const reply = await gemini.chat(content, messages);
+  res.json({ success: true, message: { role: 'assistant', content: reply, timestamp: new Date().toISOString() } });
+});
 
+export const summarizeNotesFile = studyRoute(async (req, res) => {
+  const { text, names } = await readMaterials(req);
+  if (!text) fail(400, 'Upload files or paste some notes first.');
+  const summaryText = (await gemini.summarize(text)).trim();
+  if (!summaryText) fail(502, 'No summary was generated.');
+  const title = (names.join(', ') || text.replace(/\s+/g, ' ')).slice(0, 80);
+  const chat = await Chat.create({ userId: req.user.id, title: 'Notes: ' + title, notesContext: text, notesName: title, messages: [] });
+  let created;
   try {
-    let contextText = '';
-    let quizTitle = 'Study Buddy Quiz';
-
-    // 1. Check if files are uploaded
-    if (req.files && req.files.length > 0) {
-      let combinedText = '';
-      let fileNames = [];
-
-      for (const file of req.files) {
-        filePaths.push(file.path);
-        const fileExtension = file.originalname.split('.').pop().toLowerCase();
-        let fileText = '';
-
-        if (fileExtension === 'pdf') {
-          const fileBuffer = fs.readFileSync(file.path);
-          const pdfData = await pdf(fileBuffer);
-          fileText = pdfData.text;
-        } else if (fileExtension === 'txt') {
-          fileText = fs.readFileSync(file.path, 'utf8');
-        } else if (['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'rtf', 'md', 'html', 'csv'].includes(fileExtension)) {
-          const ast = await parseOffice(file.path);
-          const parseResult = await ast.to('text');
-          fileText = parseResult && typeof parseResult === 'object' ? parseResult.value : parseResult;
-        }
-
-        if (fileText && fileText.trim()) {
-          combinedText += `\n--- Content from file: ${file.originalname} ---\n${fileText}\n`;
-          fileNames.push(file.originalname);
-        }
-      }
-
-      contextText = combinedText;
-      quizTitle = fileNames.join(', ');
-      if (quizTitle.length > 50) {
-        quizTitle = quizTitle.slice(0, 47) + '...';
-      }
-      quizTitle += ' Quiz';
-    } 
-    // 2. Check if a saved summary is selected
-    else if (summaryId) {
-      const summary = await Summary.findById(summaryId);
-      if (!summary) {
-        return res.status(404).json({ success: false, error: 'Selected study notes summary not found' });
-      }
-      contextText = summary.content;
-      quizTitle = `${summary.title} Quiz`;
-    } 
-    // 3. Check if copy-pasted raw notes content
-    else if (text) {
-      contextText = text;
-      quizTitle = text.slice(0, 30) + (text.length > 30 ? '...' : '') + ' Quiz';
-    } 
-    // 4. Fallback to independent subject configuration
-    else if (subject) {
-      contextText = `Subject: ${subject}. Difficulty level: ${difficulty || 'Medium'}. Generate MCQ questions based on this.`;
-      quizTitle = `${subject} Quiz`;
-    }
-
-    if (!contextText.trim()) {
-      return res.status(400).json({ success: false, error: 'Provide a topic, upload notes, or select a saved note summary to generate a quiz.' });
-    }
-
-    // Call Gemini API to generate questions
-    const questionsArray = await geminiService.generateQuiz(contextText);
-
-    // Limit questions count
-    const limit = numQuestions ? Math.min(Number(numQuestions), questionsArray.length) : 5;
-    const slicedQuestions = questionsArray.slice(0, limit);
-
-    // Create the Quiz session in the database
-    const quiz = await Quiz.create({
-      userId: req.user.id,
-      title: quizTitle,
-      difficulty: difficulty || 'Medium',
-      questions: slicedQuestions,
-      selectedAnswers: {},
-      score: 0,
-      completed: false
-    });
-
-    res.status(201).json({
-      success: true,
-      quiz
-    });
+    created = await Summary.create({ userId: req.user.id, title, content: text, summaryText, chatId: chat.id });
   } catch (error) {
-    console.error('Quiz Generator Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  } finally {
-    // Clean up temporary uploads files
-    if (filePaths && filePaths.length > 0) {
-      filePaths.forEach((filePath) => {
-        if (fs.existsSync(filePath)) {
-          try {
-            fs.unlinkSync(filePath);
-          } catch (err) {
-            console.error('Failed to remove temp uploaded file:', err);
-          }
-        }
-      });
-    }
+    await Chat.deleteOne({ _id: chat.id, userId: req.user.id }).catch(() => {});
+    throw error;
   }
-};
+  await countActivity(req, 'summariesGenerated');
+  const summary = await Summary.findById(created.id).select(summaryFields);
+  res.status(201).json({ success: true, summary });
+});
 
-/**
- * @desc    Get all summaries for the logged-in user
- * @route   GET /api/notes/history
- * @access  Private
- */
-export const getUserSummaries = async (req, res) => {
-  try {
-    const summaries = await Summary.find({ userId: req.user.id })
-      .select('title chatId createdAt updatedAt')
-      .sort({ createdAt: -1 });
+export const getUserSummaries = studyRoute(async (req, res) => {
+  const summaries = await Summary.find({ userId: req.user.id }).select(summaryHistoryFields).sort({ createdAt: -1 });
+  res.json({ success: true, summaries });
+});
 
-    res.status(200).json({
-      success: true,
-      summaries
-    });
-  } catch (error) {
-    console.error('Get User Summaries Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+export const getSummaryById = studyRoute(async (req, res) => {
+  const summary = requireItem(await Summary.findOne(ownerFilter(req)).select(summaryFields), 'Summary not found.');
+  res.json({ success: true, summary });
+});
+
+export const deleteSummary = studyRoute(async (req, res) => {
+  const summary = requireItem(await Summary.findOneAndDelete(ownerFilter(req)), 'Summary not found.');
+  // Both records are owner scoped. A previously deleted chat does not block summary deletion.
+  await Chat.deleteOne({ _id: summary.chatId, userId: req.user.id });
+  res.json({ success: true });
+});
+
+export const generateScenariosForSummary = studyRoute(async (req, res) => {
+  const filter = ownerFilter(req);
+  const current = requireItem(await Summary.findOne(filter).select('content'), 'Summary not found.');
+  const generated = await gemini.generateExamScenarios(current.content);
+  const scenarios = Array.isArray(generated) ? generated.slice(0, 4).flatMap((item, index) =>
+    ['scenario', 'question', 'answer', 'explanation'].every((key) => typeof item?.[key] === 'string' && item[key].trim())
+      ? [{ id: index + 1, scenario: item.scenario, question: item.question, answer: item.answer, explanation: item.explanation }]
+      : [],
+  ) : [];
+  if (!scenarios.length) fail(502, 'No usable scenarios were generated.');
+  const summary = requireItem(await Summary.findOneAndUpdate(filter, { shared: false, scenarios }, { new: true }).select(summaryFields), 'Summary not found.');
+  res.json({ success: true, summary });
+});
+
+export const shareSummary = studyRoute(async (req, res) => {
+  if (typeof req.body.shared !== 'boolean') fail(400, 'Choose whether to share this summary.');
+  const summary = requireItem(await Summary.findOneAndUpdate(ownerFilter(req), { shared: req.body.shared }, { new: true }).select(summaryFields), 'Summary not found.');
+  res.json({ success: true, summary });
+});
+
+export const getPublicSummaryById = studyRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const summary = requireItem(await Summary.findOne(publicFilter(req.params.id)).select(publicSummaryFields), 'Shared summary not found.');
+  res.json({ success: true, summary });
+});
+
+async function downloadPDF(res, filter) {
+  res.set('Cache-Control', 'no-store');
+  const summary = requireItem(await Summary.findOne(filter).select(publicSummaryFields), 'Summary not found.');
+  const title = summary.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase();
+  res.attachment((title || 'studybuddy') + '-summary.pdf');
+  generateSummaryPDF(summary, res);
+}
+
+export const downloadSummaryPDF = studyRoute((req, res) => downloadPDF(res, ownerFilter(req)));
+export const downloadPublicSummaryPDF = studyRoute((req, res) => downloadPDF(res, publicFilter(req.params.id)));
+
+export const generateQuizFromNotes = studyRoute(async (req, res) => {
+  const { text, names } = await readMaterials(req);
+  const count = Number(req.body.numQuestions ?? 5);
+  const difficulty = fieldText(req.body.difficulty, 10, 'Difficulty') || 'Medium';
+  if (!quizCounts.has(count) || !levels.has(difficulty)) fail(400, 'Choose a valid question count and difficulty.');
+  const subject = fieldText(req.body.subject, 300, 'Topic');
+  const summaryId = fieldText(req.body.summaryId, 24, 'Summary key');
+  let material = text;
+  let topic = names.join(', ') || subject || text.replace(/\s+/g, ' ');
+  let sourceSummaryId;
+  if (!material && summaryId) {
+    const summary = requireItem(await Summary.findOne(ownerFilter(req, summaryId)).select('content title'), 'Selected summary not found.');
+    material = summary.content;
+    topic = summary.title;
+    sourceSummaryId = summary._id;
   }
-};
+  if (!material) material = topic = subject;
+  if (!material) fail(400, 'Choose a topic, saved summary, or upload study material.');
 
-/**
- * @desc    Get a specific summary by ID
- * @route   GET /api/notes/history/:id
- * @access  Private
- */
-export const getSummaryById = async (req, res) => {
-  try {
-    const summary = await Summary.findById(req.params.id);
-    if (!summary) {
-      return res.status(404).json({ success: false, error: 'Summary not found' });
-    }
+  const generated = await gemini.generateQuiz('Difficulty: ' + difficulty + '\n' + material.slice(0, materialLimit), count);
+  const questions = Array.isArray(generated) ? generated.filter((item) =>
+    typeof item?.question === 'string' && item.question.trim() &&
+    Array.isArray(item.options) && item.options.length >= 2 &&
+    item.options.every((option) => typeof option === 'string' && option.trim()) &&
+    Number.isInteger(item.correctAnswer) && item.correctAnswer >= 0 && item.correctAnswer < item.options.length,
+  ).slice(0, count).map((item, index) => ({
+    id: index + 1, question: item.question, options: item.options, correctAnswer: item.correctAnswer,
+    explanation: typeof item.explanation === 'string' && item.explanation.trim() ? item.explanation : 'Review this concept in your study material.',
+  })) : [];
+  if (!questions.length) fail(502, 'No usable quiz questions were generated.');
+  const quiz = await Quiz.create({
+    userId: req.user.id, title: topic.slice(0, 80) + ' Quiz', difficulty,
+    questions, questionCount: questions.length, sourceSummaryId,
+  });
+  res.status(201).json({ success: true, quiz: visibleQuiz(quiz) });
+});
 
-    if (summary.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to access this summary' });
-    }
+export const getUserQuizzes = studyRoute(async (req, res) => {
+  const quizzes = await Quiz.find({ userId: req.user.id }).select(quizMeta + ' questions._id').sort({ createdAt: -1 }).lean();
+  res.json({ success: true, quizzes: quizzes.map(({ questions, ...quiz }) => ({ ...quiz, questionCount: quiz.questionCount ?? questions?.length ?? 0 })) });
+});
 
-    res.status(200).json({
-      success: true,
-      summary
-    });
-  } catch (error) {
-    console.error('Get Summary By ID Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
+export const getQuizById = studyRoute(async (req, res) => {
+  const quiz = requireItem(await Quiz.findOne(ownerFilter(req)), 'Quiz not found.');
+  res.json({ success: true, quiz: visibleQuiz(quiz) });
+});
 
-/**
- * @desc    Delete a specific summary and its linked chat
- * @route   DELETE /api/notes/history/:id
- * @access  Private
- */
-export const deleteSummary = async (req, res) => {
-  try {
-    const summary = await Summary.findById(req.params.id);
-    if (!summary) {
-      return res.status(404).json({ success: false, error: 'Summary not found' });
-    }
+export const submitQuizResult = studyRoute(async (req, res) => {
+  const filter = ownerFilter(req);
+  const current = requireItem(await Quiz.findOne(filter), 'Quiz not found.');
+  if (current.completed) return res.json({ success: true, quiz: visibleQuiz(current) });
+  const answers = req.body.selectedAnswers ?? {};
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) fail(400, 'Invalid quiz answers.');
+  const selectedAnswers = {};
+  let score = 0;
+  Object.entries(answers).forEach(([index, answer]) => {
+    const question = /^\d+$/.test(index) ? current.questions[Number(index)] : null;
+    if (!question || !Number.isInteger(answer) || answer < 0 || answer >= question.options.length) fail(400, 'Invalid quiz answer.');
+    const key = String(Number(index));
+    if (Object.hasOwn(selectedAnswers, key)) fail(400, 'Duplicate quiz answer.');
+    selectedAnswers[key] = answer;
+    if (answer === question.correctAnswer) score++;
+  });
+  const submitted = await Quiz.findOneAndUpdate({ ...filter, completed: { $ne: true } }, {
+    selectedAnswers, score, completed: true,
+  }, { new: true });
+  if (submitted) await countActivity(req, 'quizzesCompleted');
+  const quiz = requireItem(submitted ?? await Quiz.findOne(filter), 'Quiz not found.');
+  res.json({ success: true, quiz: visibleQuiz(quiz) });
+});
 
-    if (summary.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to delete this summary' });
-    }
-
-    // Delete linked chat
-    if (summary.chatId) {
-      await Chat.findByIdAndDelete(summary.chatId);
-    }
-
-    await Summary.findByIdAndDelete(req.params.id);
-
-    res.status(200).json({
-      success: true,
-      message: 'Summary and linked chat deleted successfully'
-    });
-  } catch (error) {
-    console.error('Delete Summary Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Submit a quiz session's answers and score
- * @route   PUT /api/quiz/:id/submit
- * @access  Private
- */
-export const submitQuizResult = async (req, res) => {
-  const { selectedAnswers, score } = req.body;
-
-  try {
-    const quiz = await Quiz.findById(req.params.id);
-    if (!quiz) {
-      return res.status(404).json({ success: false, error: 'Quiz session not found' });
-    }
-
-    if (quiz.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to submit results for this quiz' });
-    }
-
-    quiz.selectedAnswers = selectedAnswers || {};
-    quiz.score = score || 0;
-    quiz.completed = true;
-    await quiz.save();
-
-    // Increment user's stats
-    await User.findByIdAndUpdate(req.user.id, { $inc: { quizzesCompleted: 1 } });
-
-    res.status(200).json({
-      success: true,
-      quiz
-    });
-  } catch (error) {
-    console.error('Submit Quiz Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Get quiz history for current user
- * @route   GET /api/quiz/history
- * @access  Private
- */
-export const getUserQuizzes = async (req, res) => {
-  try {
-    const quizzes = await Quiz.find({ userId: req.user.id })
-      .select('title difficulty score completed createdAt questions')
-      .sort({ createdAt: -1 });
-
-    res.status(200).json({
-      success: true,
-      quizzes
-    });
-  } catch (error) {
-    console.error('Get User Quizzes Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Get a single quiz by ID
- * @route   GET /api/quiz/:id
- * @access  Private
- */
-export const getQuizById = async (req, res) => {
-  try {
-    const quiz = await Quiz.findById(req.params.id);
-    if (!quiz) {
-      return res.status(404).json({ success: false, error: 'Quiz session not found' });
-    }
-
-    if (quiz.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to view this quiz' });
-    }
-
-    res.status(200).json({
-      success: true,
-      quiz
-    });
-  } catch (error) {
-    console.error('Get Quiz By ID Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Delete a quiz session
- * @route   DELETE /api/quiz/:id
- * @access  Private
- */
-export const deleteQuiz = async (req, res) => {
-  try {
-    const quiz = await Quiz.findById(req.params.id);
-    if (!quiz) {
-      return res.status(404).json({ success: false, error: 'Quiz session not found' });
-    }
-
-    if (quiz.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to delete this quiz' });
-    }
-
-    await Quiz.findByIdAndDelete(req.params.id);
-
-    res.status(200).json({
-      success: true,
-      message: 'Quiz attempt deleted successfully'
-    });
-  } catch (error) {
-    console.error('Delete Quiz Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Generate problem-solving / scenario questions for a saved summary notes content
- * @route   POST /api/notes/history/:id/scenarios
- * @access  Private
- */
-export const generateScenariosForSummary = async (req, res) => {
-  try {
-    const summary = await Summary.findById(req.params.id);
-    if (!summary) {
-      return res.status(404).json({ success: false, error: 'Summary document not found' });
-    }
-
-    if (summary.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to generate scenarios for this summary' });
-    }
-
-    // Call gemini service to compile structured scenarios
-    const scenarios = await geminiService.generateExamScenarios(summary.content);
-
-    summary.scenarios = scenarios;
-    await summary.save();
-
-    res.status(200).json({
-      success: true,
-      summary
-    });
-  } catch (error) {
-    console.error('Generate Scenarios Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Get a public summary details by ID (unauthenticated)
- * @route   GET /api/notes/public/:id
- * @access  Public
- */
-export const getPublicSummaryById = async (req, res) => {
-  try {
-    const summary = await Summary.findById(req.params.id)
-      .select('title summaryText scenarios createdAt');
-    
-    if (!summary) {
-      return res.status(404).json({ success: false, error: 'Summary not found' });
-    }
-
-    res.status(200).json({
-      success: true,
-      summary
-    });
-  } catch (error) {
-    console.error('Get Public Summary By ID Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Download public summary PDF file
- * @route   GET /api/notes/public/:id/pdf
- * @access  Public
- */
-export const downloadPublicSummaryPDF = async (req, res) => {
-  try {
-    const summary = await Summary.findById(req.params.id);
-    if (!summary) {
-      return res.status(404).json({ success: false, error: 'Summary not found' });
-    }
-
-    // Safe filename conversion
-    const safeTitle = summary.title.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-    const filename = `${safeTitle || 'notes'}_summary.pdf`;
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-
-    // Stream PDF directly to client response
-    generateSummaryPDF(summary, res);
-  } catch (error) {
-    console.error('Download Public Summary PDF Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
+export const deleteQuiz = studyRoute(async (req, res) => {
+  requireItem(await Quiz.findOneAndDelete(ownerFilter(req)), 'Quiz not found.');
+  res.json({ success: true });
+});

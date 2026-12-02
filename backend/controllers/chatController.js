@@ -1,220 +1,98 @@
 import Chat from '../models/Chat.js';
-import geminiService from '../services/geminiService.js';
+import gemini from '../services/geminiService.js';
+import { fail, fieldText, ownerFilter, requireItem, studyRoute } from '../utils/studyRequest.js';
+import { materialLimit } from '../utils/studyMaterials.js';
 
-/**
- * @desc    Create a new chat session
- * @route   POST /api/chats
- * @access  Private
- */
-export const createChat = async (req, res) => {
-  const { title, notesContext, notesName } = req.body;
+const chatFields = 'title notesName messages createdAt updatedAt';
+const historyFields = 'title notesName localId createdAt updatedAt';
 
-  try {
-    const chat = await Chat.create({
-      userId: req.user.id,
-      title: title || 'New Chat',
-      notesContext: notesContext || '',
-      notesName: notesName || '',
-      messages: [
-        {
-          role: 'assistant',
-          content: notesContext 
-            ? `I have loaded your notes: "${notesName || 'Uploaded Document'}". Ask me anything about them, or ask me to explain a concept or generate examples!`
-            : "Hello! I am your AI Study Buddy. Ask me any question, paste a paragraph you're trying to understand, or ask me to explain a concept in simple terms. Let's study!",
-          timestamp: new Date().toISOString()
-        }
-      ]
-    });
+export const getUserChats = studyRoute(async (req, res) => {
+  const chats = await Chat.find({ userId: req.user.id }).select(historyFields).sort({ updatedAt: -1 });
+  res.json({ success: true, chats });
+});
 
-    res.status(201).json({
-      success: true,
-      chat
-    });
-  } catch (error) {
-    console.error('Create Chat Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+export const getChatById = studyRoute(async (req, res) => {
+  const chat = requireItem(await Chat.findOne(ownerFilter(req)).select(chatFields), 'Conversation not found.');
+  res.json({ success: true, chat });
+});
+
+export const createChat = studyRoute(async (req, res) => {
+  const title = fieldText(req.body.title, 150, 'Title') || 'New conversation';
+  const notesContext = fieldText(req.body.notesContext, materialLimit, 'Chat context');
+  const notesName = fieldText(req.body.notesName, 180, 'Source name');
+  const created = await Chat.create({ userId: req.user.id, title, notesContext, notesName, messages: [] });
+  const chat = await Chat.findById(created.id).select(chatFields);
+  res.status(201).json({ success: true, chat });
+});
+
+export const importChat = studyRoute(async (req, res) => {
+  const localId = fieldText(req.body.localId, 120, 'Conversation key');
+  const title = fieldText(req.body.title, 150, 'Title');
+  const { messages } = req.body;
+  if (!localId || !title || !Array.isArray(messages)) fail(400, 'Choose a conversation to import.');
+  const imported = messages.map((message) => {
+    if (!['user', 'assistant'].includes(message?.role)) fail(400, 'Invalid message.');
+    const content = fieldText(message.content, 65_000, 'Message');
+    if (!content) fail(400, 'Imported messages must contain text.');
+    return { role: message.role, content };
+  });
+  const filter = { userId: req.user.id, localId };
+  const chat = await Chat.findOneAndUpdate(filter, { $setOnInsert: { title, messages: imported } }, {
+    upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true,
+  }).select(chatFields);
+  res.status(201).json({ success: true, chat });
+});
+
+export const sendMessageInChat = studyRoute(async (req, res) => {
+  const content = fieldText(req.body.message, 2500, 'Question');
+  const requestId = fieldText(req.body.requestId, 120, 'Message key');
+  if (!content) fail(400, 'Enter a question.');
+  const filter = ownerFilter(req);
+  const current = requireItem(await Chat.findOne(filter), 'Conversation not found.');
+  if (requestId && current.messages.some((item) => item.requestId === requestId)) {
+    const chat = await Chat.findOne(filter).select(chatFields);
+    return res.json({ success: true, chat });
   }
-};
 
-/**
- * @desc    Get all chat sessions for the logged-in user (without complete message payloads)
- * @route   GET /api/chats
- * @access  Private
- */
-export const getUserChats = async (req, res) => {
-  try {
-    const chats = await Chat.find({ userId: req.user.id })
-      .select('title notesName updatedAt createdAt')
-      .sort({ updatedAt: -1 });
-
-    res.status(200).json({
-      success: true,
-      chats
-    });
-  } catch (error) {
-    console.error('Get User Chats Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+  const history = [];
+  for (const message of current.messages) {
+    if (message.role === 'user') {
+      if (history.at(-1)?.role === 'user') history.pop();
+      history.push({ role: 'user', content: message.content });
+    } else if (history.at(-1)?.role === 'user') {
+      history.push({ role: 'assistant', content: message.content.slice(0, 3500) });
+    }
   }
-};
+  if (history.at(-1)?.role === 'user') history.pop();
 
-/**
- * @desc    Get a specific chat session with its full message history
- * @route   GET /api/chats/:id
- * @access  Private
- */
-export const getChatById = async (req, res) => {
-  try {
-    const chat = await Chat.findById(req.params.id);
+  const reply = (await gemini.chat(content, history.slice(-12), current.notesContext)).trim();
+  if (!reply) fail(502, 'No reply was generated.');
+  const firstUserMessage = !current.messages.some(({ role }) => role === 'user');
+  const chat = await Chat.findOneAndUpdate(
+    { ...filter, __v: current.__v },
+    {
+      $push: { messages: { $each: [{ role: 'user', content, requestId }, { role: 'assistant', content: reply }] } },
+      $inc: { __v: 1 },
+      ...(firstUserMessage && current.title === 'New conversation'
+        ? { $set: { title: content.replace(/\s+/g, ' ').slice(0, 80) } }
+        : {}),
+    },
+    { new: true },
+  ).select(chatFields);
+  if (!chat) fail(409, 'This conversation changed. Reopen it and retry your question.');
+  res.json({ success: true, chat });
+});
 
-    if (!chat) {
-      return res.status(404).json({ success: false, error: 'Chat session not found' });
-    }
+export const updateChatTitle = studyRoute(async (req, res) => {
+  const title = fieldText(req.body.title, 150, 'Title');
+  if (!title) fail(400, 'Enter a title.');
+  const chat = requireItem(await Chat.findOneAndUpdate(ownerFilter(req), { $set: { title }, $inc: { __v: 1 } }, {
+    new: true, runValidators: true,
+  }).select(chatFields), 'Conversation not found.');
+  res.json({ success: true, chat });
+});
 
-    // Verify ownership
-    if (chat.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to access this chat' });
-    }
-
-    res.status(200).json({
-      success: true,
-      chat
-    });
-  } catch (error) {
-    console.error('Get Chat By ID Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Send a message in an existing chat session and get AI response
- * @route   POST /api/chats/:id/message
- * @access  Private
- */
-export const sendMessageInChat = async (req, res) => {
-  const { message } = req.body;
-
-  try {
-    if (!message) {
-      return res.status(400).json({ success: false, error: 'Please enter a message' });
-    }
-
-    const chat = await Chat.findById(req.params.id);
-
-    if (!chat) {
-      return res.status(404).json({ success: false, error: 'Chat session not found' });
-    }
-
-    // Verify ownership
-    if (chat.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to send messages in this chat' });
-    }
-
-    // Save user message to database
-    const userMsg = {
-      role: 'user',
-      content: message,
-      timestamp: new Date()
-    };
-    chat.messages.push(userMsg);
-
-    // Call Gemini Service with history and context
-    // We pass history before adding user's new message to preserve exact history alignment
-    const previousHistory = chat.messages.slice(0, -1).map(m => ({
-      role: m.role,
-      content: m.content
-    }));
-
-    const reply = await geminiService.chat(message, previousHistory, chat.notesContext);
-
-    // Save assistant reply to database
-    const assistantMsg = {
-      role: 'assistant',
-      content: reply,
-      timestamp: new Date()
-    };
-    chat.messages.push(assistantMsg);
-
-    // Auto-update title if it's default
-    if (chat.title === 'New Chat') {
-      chat.title = message.slice(0, 30) + (message.length > 30 ? '...' : '');
-    }
-
-    await chat.save();
-
-    res.status(200).json({
-      success: true,
-      chatMessage: assistantMsg,
-      chatTitle: chat.title // Return in case it updated
-    });
-  } catch (error) {
-    console.error('Send Message In Chat Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Delete a specific chat session
- * @route   DELETE /api/chats/:id
- * @access  Private
- */
-export const deleteChat = async (req, res) => {
-  try {
-    const chat = await Chat.findById(req.params.id);
-
-    if (!chat) {
-      return res.status(404).json({ success: false, error: 'Chat session not found' });
-    }
-
-    // Verify ownership
-    if (chat.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to delete this chat' });
-    }
-
-    await Chat.findByIdAndDelete(req.params.id);
-
-    res.status(200).json({
-      success: true,
-      message: 'Chat session deleted successfully'
-    });
-  } catch (error) {
-    console.error('Delete Chat Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
-/**
- * @desc    Update a chat session title
- * @route   PUT /api/chats/:id/title
- * @access  Private
- */
-export const updateChatTitle = async (req, res) => {
-  const { title } = req.body;
-
-  try {
-    if (!title || !title.trim()) {
-      return res.status(400).json({ success: false, error: 'Please provide a valid chat title' });
-    }
-
-    const chat = await Chat.findById(req.params.id);
-
-    if (!chat) {
-      return res.status(404).json({ success: false, error: 'Chat session not found' });
-    }
-
-    // Verify ownership
-    if (chat.userId.toString() !== req.user.id) {
-      return res.status(401).json({ success: false, error: 'Not authorized to modify this chat' });
-    }
-
-    chat.title = title.trim();
-    await chat.save();
-
-    res.status(200).json({
-      success: true,
-      chat
-    });
-  } catch (error) {
-    console.error('Update Chat Title Error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
+export const deleteChat = studyRoute(async (req, res) => {
+  requireItem(await Chat.findOneAndDelete(ownerFilter(req)), 'Conversation not found.');
+  res.json({ success: true });
+});

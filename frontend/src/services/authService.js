@@ -1,46 +1,14 @@
 import API from './api';
 
-/**
- * Authentication API Service client
- */
 export const authService = {
-  /**
-   * Registers a new user.
-   * @param {Object} userData - { name, email, password }
-   * @returns {Promise<Object>} Response data containing user info and token
-   */
-  register: async (userData) => {
-    const response = await API.post('/auth/register', userData);
-    return response.data;
-  },
-
-  /**
-   * Logs in an existing user.
-   * @param {Object} credentials - { email, password }
-   * @returns {Promise<Object>} Response data containing user info and token
-   */
-  login: async (credentials) => {
-    const response = await API.post('/auth/login', credentials);
-    return response.data;
-  },
-
-  /**
-   * Updates the user profile details.
-   * @param {Object} profileData - { name, studyGoals }
-   * @returns {Promise<Object>} Response containing updated user
-   */
-  updateProfile: async (profileData) => {
-    const response = await API.put('/auth/profile', profileData);
-    return response.data;
-  },
-
-  /**
-   * Updates the user study statistics.
-   * @param {Object} statsData - { quizzesCompleted, studyStreak, summariesGenerated, studyMinutes }
-   * @returns {Promise<Object>} Response containing updated user
-   */
-  updateStats: async (statsData) => {
-    const response = await API.put('/auth/stats', statsData);
-    return response.data;
-  },
+  register: async (details) => (await API.post('/auth/register', details, { skipAuth: true })).data,
+  login: async (credentials) => (await API.post('/auth/login', credentials, { skipAuth: true })).data,
+  logout: async (token) => API.post('/auth/logout', null, {
+    skipAuth: true, timeout: 8_000, headers: { Authorization: 'Bearer ' + token },
+  }),
+  requestPasswordReset: async (email) => API.post('/auth/password-reset', { email }, { skipAuth: true }),
+  resetPassword: async (token, password) => API.post('/auth/password-reset/confirm', { token, password }, { skipAuth: true }),
+  getProfile: async (signal) => (await API.get('/auth/profile', { signal })).data,
+  updateProfile: async (details) => (await API.put('/auth/profile', details)).data,
+  updateStats: async (stats) => (await API.put('/auth/stats', stats)).data,
 };

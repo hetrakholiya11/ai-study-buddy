@@ -1,39 +1,21 @@
 import multer from 'multer';
-import path from 'path';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { extname } from 'node:path';
 
-// Set up disk storage engine configuration
+const extensions = new Set(['.pdf', '.txt', '.docx', '.pptx']);
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, './uploads');
-  },
-  filename: (req, file, cb) => {
-    // Generate unique name combining timestamp and original extension
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, `${file.fieldname}-${uniqueSuffix}${path.extname(file.originalname)}`);
-  },
+  destination: tmpdir(),
+  filename: (_req, file, callback) => callback(null, 'studybuddy-' + randomUUID() + extname(file.originalname).toLowerCase()),
 });
 
-// File filter checking extensions (allow PDFs, Word, PPTs, TXT)
-const fileFilter = (req, file, cb) => {
-  const filetypes = /pdf|docx|doc|pptx|ppt|txt/;
-  const extname = filetypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetypes = /pdf|plain|msword|wordprocessingml|presentationml|powerpoint/;
-  const mimetype = mimetypes.test(file.mimetype);
-
-  if (extname && mimetype) {
-    return cb(null, true);
-  } else {
-    cb(new Error('Only PDF, Word, PowerPoint, and TXT documents are supported for summaries!'), false);
-  }
-};
-
-// Configure Multer engine
-const upload = multer({
-  storage: storage,
-  fileFilter: fileFilter,
-  limits: {
-    fileSize: 10 * 1024 * 1024, // 10MB maximum size limit
+export default multer({
+  storage,
+  fileFilter(_req, file, callback) {
+    if (!extensions.has(extname(file.originalname).toLowerCase())) {
+      return callback(Object.assign(new Error('Choose a PDF, TXT, DOCX, or PPTX file.'), { status: 400 }));
+    }
+    callback(null, true);
   },
+  limits: { fileSize: 10 * 1024 * 1024, files: 10, fields: 5, fieldSize: 100_000, parts: 16 },
 });
-
-export default upload;

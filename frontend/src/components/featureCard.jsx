@@ -1,44 +1,18 @@
-import React from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { MessagesSquare, Notebook, ListChecks, Route } from 'lucide-react';
 
-/**
- * Reusable Feature Cards with premium glassmorphism and arrow hover effects
- */
-const FeatureCard = ({ icon, title, description, to, delay = 0 }) => {
-  const CardContent = (
-    <div className="flex flex-col h-full">
-      <div className="mb-4 text-brand-600 dark:text-brand-400 p-3 bg-brand-500/10 dark:bg-brand-500/10 w-fit rounded-xl border border-brand-505/20">
-        {icon}
-      </div>
-      <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-        {title}
-      </h3>
-      <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-6 flex-grow">
-        {description}
-      </p>
-      
-      {to && (
-        <div className="flex items-center gap-1 text-sm font-semibold text-brand-400 group-hover:gap-2 transition-all mt-auto">
-          <span>Get Started</span>
-          <ArrowRight className="h-4 w-4" />
-        </div>
-      )}
-    </div>
-  );
+const tools = [
+  { title: 'AI chat', description: 'Ask a question, untangle a concept, or work through an example at your own pace.', link: '/dashboard/chat', icon: MessagesSquare, tone: 'blue' },
+  { title: 'Notes summarizer', description: 'Turn lecture notes or a PDF into a shorter guide you can revisit before class.', link: '/dashboard/summarizer', icon: Notebook, tone: 'coral' },
+  { title: 'Practice quizzes', description: 'Choose a topic, test your recall, and read the reasoning behind each answer.', link: '/dashboard/quiz', icon: ListChecks, tone: 'gold' },
+  { title: 'Study roadmaps', description: 'Turn a syllabus into a plan and track your progress one task at a time.', link: '/dashboard/roadmaps', icon: Route, tone: 'blue' },
+];
 
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ duration: 0.4, delay }}
-      className="glass-card glass-card-hover p-6 group h-full cursor-pointer"
-    >
-      {to ? <Link to={to}>{CardContent}</Link> : CardContent}
-    </motion.div>
-  );
-};
-
-export default FeatureCard;
+export default function FeatureCards() {
+  return <div className="tool-grid">{tools.map(({ title, description, link, icon: Icon, tone }) => (
+    <Link className={'tool-card tone-' + tone} to={link} key={link}>
+      <span className="tool-icon"><Icon size={23} aria-hidden="true" /></span>
+      <h3>{title}</h3><p>{description}</p>
+    </Link>
+  ))}</div>;
+}

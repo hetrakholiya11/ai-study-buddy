@@ -1,21 +1,7 @@
-import React from 'react';
 import { Outlet } from 'react-router-dom';
 import Navbar from '../components/navbar';
 import Footer from '../components/footer';
 
-/**
- * Public facing page layout structure (theme responsive).
- */
-const PublicLayout = () => {
-  return (
-    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-dark-950 transition-colors duration-300">
-      <Navbar />
-      <main className="flex-grow">
-        <Outlet />
-      </main>
-      <Footer />
-    </div>
-  );
-};
-
-export default PublicLayout;
+export default function PublicLayout() {
+  return <div className="public-layout"><a className="skip-link" href="#main-content">Skip to content</a><Navbar /><main id="main-content" tabIndex={-1}><Outlet /></main><Footer /></div>;
+}

@@ -15,6 +15,7 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    requestId: String,
   }
 );
 
@@ -39,12 +40,15 @@ const chatSchema = new mongoose.Schema(
       default: '',
     },
     messages: [messageSchema],
+    localId: String,
   },
   {
     timestamps: true,
   }
 );
 
+chatSchema.index({ userId: 1, updatedAt: -1 });
+chatSchema.index({ userId: 1, localId: 1 }, { unique: true, partialFilterExpression: { localId: { $type: 'string' } } });
 const Chat = mongoose.model('Chat', chatSchema);
 
 export default Chat;
