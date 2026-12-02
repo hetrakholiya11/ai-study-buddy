@@ -17,6 +17,7 @@ import PublicSummary from './pages/publicSummary';
 import Roadmaps from './pages/roadmaps';
 import RoadmapDetail from './pages/roadmapDetail';
 import PasswordReset from './pages/passwordReset';
+import { wakeBackend } from './services/api';
 
 const titles = {
   '/': 'Your AI study workspace',
@@ -40,6 +41,11 @@ function MissingPage() {
 
 export default function App() {
   const { pathname } = useLocation();
+
+  useEffect(() => {
+    void wakeBackend();
+  }, []);
+
   useEffect(() => {
     const route = pathname.replace(/\/$/, '') || '/';
     const detailTitle = route.startsWith('/dashboard/roadmaps/') ? 'Study roadmap' :

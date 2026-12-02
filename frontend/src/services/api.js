@@ -1,5 +1,7 @@
 import axios from 'axios';
 
+export const backendStartupTimeout = 90_000;
+
 const API = axios.create({
   baseURL: import.meta.env.VITE_API_URL || (import.meta.env.DEV
     ? 'http://localhost:5000/api'
@@ -9,7 +11,27 @@ const API = axios.create({
 });
 
 let sessionToken = '';
+let warmupStarted = false;
 export const authEvents = new EventTarget();
+
+export async function wakeBackend() {
+  if (warmupStarted) return;
+  warmupStarted = true;
+
+  try {
+    const health = new URL(API.defaults.baseURL, window.location.origin);
+    health.pathname = health.pathname.replace(/\/$/, '').replace(/\/api$/, '') + '/health';
+    health.search = '';
+    health.hash = '';
+    await fetch(health, {
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout?.(backendStartupTimeout),
+    });
+  } catch {
+    // The page can render independently. Interactive requests report their own errors.
+  }
+}
 
 export function setApiToken(token) {
   sessionToken = token;
